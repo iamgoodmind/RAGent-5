@@ -1,208 +1,173 @@
 import streamlit as st
 import os
+from dotenv import load_dotenv
 from agno.agent import Agent
 from agno.embedder.openai import OpenAIEmbedder
 from agno.knowledge.url import UrlKnowledge
 from agno.models.openai import OpenAIChat
 from agno.vectordb.lancedb import LanceDb, SearchType
 
-from dotenv import load_dotenv
-
 # Load environment variables
 load_dotenv()
 
-# Page configuration
+# Page Setup
 st.set_page_config(
-    page_title="Agentic RAG with GPT-5",
+    page_title="RAG-GPT5 + Agno",
     page_icon="🧠",
     layout="wide"
 )
 
-# Main title and description
-st.title("🧠 Agentic RAG with GPT-5")
+# Main Title
+st.title("🧠 RAG-GPT5 + Agno")
 st.markdown("""
-This app demonstrates an intelligent AI agent that:
-1. **Retrieves** relevant information from knowledge sources using LanceDB
-2. **Answers** your questions clearly and concisely
+Your **AI-powered Knowledge Assistant** — powered by the **Agno framework**  
+and **OpenAI GPT-5** for intelligent, context-aware answers.
 
-Enter your OpenAI API key in the sidebar to get started!
+**With this app, you can:**
+- 🔍 **Ingest & Index** knowledge from web pages into **LanceDB**
+- 📚 **Search & Retrieve** contextually relevant data using semantic search
+- 🧠 **Generate** accurate, structured responses with GPT-5
+
+💡 *Pro Tip:* Add your own sources and try multi-step, complex queries.
 """)
 
-# Sidebar for API key and settings
+# Sidebar
 with st.sidebar:
-    st.header("🔧 Configuration")
-    
-    # OpenAI API Key
+    st.header("⚙️ Configuration")
+
     openai_key = st.text_input(
-        "OpenAI API Key",
+        "🔑 OpenAI API Key",
         type="password",
         value=os.getenv("OPENAI_API_KEY", ""),
-        help="Get your key from https://platform.openai.com/"
+        help="Get your API key from https://platform.openai.com/"
     )
 
-    # Add URLs to knowledge base
-    st.subheader("🌐 Add Knowledge Sources")
+    st.subheader("🌍 Knowledge Sources")
     new_url = st.text_input(
         "Add URL",
         placeholder="https://docs.agno.com/introduction",
-        help="Enter a URL to add to the knowledge base"
+        help="Paste a URL to include it in your knowledge base"
     )
-    
-    if st.button("➕ Add URL", type="primary"):
+
+    if st.button("➕ Add URL to Knowledge", type="primary"):
         if new_url:
             st.session_state.urls_to_add = new_url
-            st.success(f"URL added to queue: {new_url}")
+            st.success(f"✅ Added: {new_url}")
         else:
-            st.error("Please enter a URL")
+            st.error("⚠️ Please enter a valid URL.")
 
-# Check if API key is provided
 if openai_key:
-    # Initialize knowledge base (cached to avoid reloading)
-    @st.cache_resource(show_spinner="📚 Loading knowledge base...")
+
+    @st.cache_resource(show_spinner="📦 Loading knowledge base...")
     def load_knowledge() -> UrlKnowledge:
-        """Load and initialize the knowledge base with LanceDB"""
         kb = UrlKnowledge(
-            urls=["https://docs.agno.com/introduction/agents.md"],  # Default URL
+            urls=["https://docs.agno.com/introduction/agents.md"],
             vector_db=LanceDb(
                 uri="tmp/lancedb",
-                table_name="agentic_rag_docs",
-                search_type=SearchType.vector,  # Use vector search
-                embedder=OpenAIEmbedder(
-                    api_key=openai_key
-                ),
+                table_name="rag_knowledge_store",
+                search_type=SearchType.vector,
+                embedder=OpenAIEmbedder(api_key=openai_key),
             ),
         )
-        kb.load(recreate=True)  # Load documents into LanceDB
+        kb.load(recreate=True)
         return kb
 
-    # Initialize agent (cached to avoid reloading)
-    @st.cache_resource(show_spinner="🤖 Loading agent...")
+    @st.cache_resource(show_spinner="🤖 Initializing GPT-5 Agent...")
     def load_agent(_kb: UrlKnowledge) -> Agent:
-        """Create an agent with reasoning capabilities"""
         return Agent(
-            model=OpenAIChat(
-                id="gpt-5-nano",
-                api_key=openai_key
-            ),
+            model=OpenAIChat(id="gpt-5-nano", api_key=openai_key),
             knowledge=_kb,
-            search_knowledge=True,  # Enable knowledge search
+            search_knowledge=True,
             instructions=[
-                "Always search your knowledge before answering the question.",
-                "Provide clear, well-structured answers in markdown format.",
-                "Use proper markdown formatting with headers, lists, and emphasis where appropriate.",
-                "Structure your response with clear sections and bullet points when helpful.",
+                "Always search the knowledge base before answering.",
+                "Give concise, well-structured markdown answers.",
+                "Use bullet points, sections, and clear headings.",
+                "Only include factual info from indexed sources."
             ],
-            markdown=True,  # Enable markdown formatting
+            markdown=True,
         )
 
-    # Load knowledge and agent
     knowledge = load_knowledge()
     agent = load_agent(knowledge)
-    
-    # Display current URLs in knowledge base
+
     if knowledge.urls:
-        st.sidebar.subheader("📚 Current Knowledge Sources")
-        for i, url in enumerate(knowledge.urls, 1):
-            st.sidebar.markdown(f"{i}. {url}")
-    
-    # Handle URL additions
+        st.sidebar.markdown("**📚 Current Sources:**")
+        for idx, url in enumerate(knowledge.urls, start=1):
+            st.sidebar.markdown(f"{idx}. {url}")
+
     if hasattr(st.session_state, 'urls_to_add') and st.session_state.urls_to_add:
-        with st.spinner("📥 Loading new documents..."):
+        with st.spinner("🔄 Indexing new content..."):
             knowledge.urls.append(st.session_state.urls_to_add)
-            knowledge.load(
-                recreate=False,  # Don't recreate DB
-                upsert=True,     # Update existing docs
-                skip_existing=True  # Skip already loaded docs
-            )
-        st.success(f"✅ Added: {st.session_state.urls_to_add}")
+            knowledge.load(recreate=False, upsert=True, skip_existing=True)
+        st.success(f"✅ Successfully loaded: {st.session_state.urls_to_add}")
         del st.session_state.urls_to_add
         st.rerun()
 
-    # Main query section
     st.divider()
-    st.subheader("🤔 Ask a Question")
-    
-    # Suggested prompts
-    st.markdown("**Try these prompts:**")
+    st.subheader("💬 Ask Me Anything")
+
+    st.markdown("**Quick Prompts:**")
     col1, col2, col3 = st.columns(3)
     with col1:
-        if st.button("What is Agno?", use_container_width=True):
+        if st.button("📄 What is Agno?", use_container_width=True):
             st.session_state.query = "What is Agno and how do Agents work?"
     with col2:
-        if st.button("Teams in Agno", use_container_width=True):
-            st.session_state.query = "What are Teams in Agno and how do they work?"
+        if st.button("🤝 Multi-Agent Systems", use_container_width=True):
+            st.session_state.query = "Explain the concept of Multi-Agent Systems in Agno."
     with col3:
-        if st.button("Build RAG system", use_container_width=True):
+        if st.button("🛠 Build a RAG system", use_container_width=True):
             st.session_state.query = "Give me a step-by-step guide to building a RAG system."
-    
-    # Query input
+
     query = st.text_area(
-        "Your question:",
-        value=st.session_state.get("query", "What are AI Agents?"),
-        height=100,
-        help="Ask anything about the loaded knowledge sources"
+        "💡 Enter your question:",
+        value=st.session_state.get("query", "Tell me about AI Agents."),
+        height=100
     )
-    
-    # Run button
-    if st.button("🚀 Get Answer", type="primary"):
+
+    if st.button("🚀 Generate Answer", type="primary"):
         if query:
-            # Create container for answer
-            st.markdown("### 💡 Answer")
-            answer_container = st.container()
-            answer_placeholder = answer_container.empty()
-            
-            # Variables to accumulate content
+            st.markdown("### 📜 Response")
+            answer_placeholder = st.empty()
             answer_text = ""
-            
-            # Stream the agent's response
-            with st.spinner("🔍 Searching and generating answer..."):
-                for chunk in agent.run(
-                    query,
-                    stream=True,  # Enable streaming
-                ):
-                    # Update answer display - only show content from RunResponseContent events
+
+            with st.spinner("🔍 Searching & Generating..."):
+                for chunk in agent.run(query, stream=True):
                     if hasattr(chunk, 'event') and chunk.event == "RunResponseContent":
                         if hasattr(chunk, 'content') and chunk.content and isinstance(chunk.content, str):
                             answer_text += chunk.content
-                            answer_placeholder.markdown(
-                                answer_text, 
-                                unsafe_allow_html=True
-                            )
+                            answer_placeholder.markdown(answer_text, unsafe_allow_html=True)
         else:
-            st.error("Please enter a question")
+            st.error("⚠️ Please enter a question first.")
 
 else:
-    # Show instructions if API key is missing
     st.info("""
-    👋 **Welcome! To use this app, you need:**
-    
-    - **OpenAI API Key** (set it in the sidebar)
-      - Sign up at [platform.openai.com](https://platform.openai.com/)
-      - Generate a new API key
-    
-    Once you enter the key, the app will load the knowledge base and agent.
+    👋 **Welcome!**  
+    To start using **RAG-GPT5 + Agno**:
+    1. Enter your **OpenAI API Key** in the sidebar  
+    2. (Optional) Add your own URLs to enhance the knowledge base
+
+    🔑 Get your API key here: [OpenAI API](https://platform.openai.com/)
     """)
 
-# Footer with explanation
+# Footer
 st.divider()
-with st.expander("📖 How This Works"):
+with st.expander("📖 How It Works"):
     st.markdown("""
-    **This app uses the Agno framework to create an intelligent Q&A system:**
-    
-    1. **Knowledge Loading**: URLs are processed and stored in LanceDB vector database
-    2. **Vector Search**: Uses OpenAI's embeddings for semantic search to find relevant information
-    3. **GPT-5**: OpenAI's GPT-5 model processes the information and generates answers
-    
-    **Key Components:**
-    - `UrlKnowledge`: Manages document loading from URLs
-    - `LanceDb`: Vector database for efficient similarity search
-    - `OpenAIEmbedder`: Converts text to embeddings using OpenAI's embedding model
+    **RAG-GPT5 + Agno** combines **Retrieval-Augmented Generation (RAG)** with the **Agno AI framework**.
 
-    - `Agent`: Orchestrates everything to answer questions
-    
-    **Why LanceDB?**
-    - Lightweight and easy to set up
-    - No external database required
-    - Fast vector search capabilities
-    - Perfect for prototyping and small to medium-scale applications
+    **Workflow:**
+    1. **Ingest** — URLs are processed & indexed into **LanceDB**  
+    2. **Embed** — Content converted into vector embeddings via OpenAI  
+    3. **Retrieve** — Semantic search finds the most relevant chunks  
+    4. **Generate** — GPT-5 produces a clear, structured answer
+
+    **Tech Stack:**
+    - **Agno** — AI agent orchestration
+    - **LanceDB** — Fast, lightweight vector database
+    - **OpenAI GPT-5** — Reasoning & text generation
+
+    **Why This Combo?**
+    - Handles multi-step reasoning
+    - Integrates multiple data sources
+    - Suitable for both prototypes & production
     """)
